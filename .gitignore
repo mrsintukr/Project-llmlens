@@ -1,0 +1,13 @@
+# C build outputs
+c_core/build/
+*.o
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Local model files
+*.gguf
