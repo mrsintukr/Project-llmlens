@@ -31,4 +31,9 @@
   - _Requirements: 9.3–9.5_
 - [x] 8. Verify: `make test` with zero warnings (gcc and clang), `make asan` clean, timing under 3 s
   - _Requirements: 8.4, 9.1, 9.5_
-- [ ] 9. Manual: run on a real Ollama blob on the author's laptop (needs real models; not possible in the build sandbox)
+- [x] 9. Manual: run on a real Ollama blob on the author's laptop
+  - Verified on GTX 1650 4 GB, WSL2 Ubuntu, `qwen2.5:3b-instruct-q4_K_M`
+    (blob `sha256-5ee4f07c...`, 1,929,903,008 bytes): `qwen2`, `Q4_K_M`,
+    36 layers, 16 heads, 2 KV heads, 36,864 bytes/token, 3,085,938,688 params,
+    4.988 bits/weight, `tensor_data_complete: true`, no warnings.
+    `tensor_data_offset + weights.total_bytes` equals the file size exactly.
