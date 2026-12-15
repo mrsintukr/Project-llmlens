@@ -5,3 +5,4 @@
 4. Spec Before Code: For every milestone, produce clear `requirements.md`, `design.md`, and `tasks.md` with explicit data contracts before generating source files.
 5. Explain Tradeoffs: Include brief comments explaining non-obvious systems concepts (endianness, KV-cache math, TTFT vs decode throughput) so the author understands every file.
 6. Offline Tests Mandatory: Every Python module and C component must have automated tests using mocked HTTP streams or synthetic GGUF byte buffers so tests run in <3 seconds without a live model.
+7. Teaching Mode: The author wants to learn while Kiro writes all the code. For every milestone, explain the important concepts in plain, simple language (what it is, why it matters, where it appears in the code), both in chat and in `docs/learn/`. Do not leave coding exercises and do not quiz the author.

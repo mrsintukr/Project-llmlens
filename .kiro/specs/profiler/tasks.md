@@ -1,0 +1,29 @@
+# Tasks: Milestone 2 — `llmlens profile`
+
+- [x] 1. Packaging: `pyproject.toml` (no runtime dependencies), `llmlens` entry point, `python -m llmlens`
+  - _Requirements: 10.1, 10.2_
+- [x] 2. `stats.py`: safe rate, median, max/mean ignoring missing values
+  - _Requirements: 4.3, 4.4, 4.7_
+- [x] 3. `backend.py`: `Transport` interface, `http.client` transport, Ollama client (`version`, `show`, `ps`, `unload`, streaming `generate`)
+  - _Requirements: 2.4, 4.1, 4.3, 4.5, 4.8, 4.10_
+- [x] 4. `prompts.py`: deterministic filler, nonce, prompt sizing helpers
+  - _Requirements: 3.1–3.6_
+- [x] 5. `telemetry.py`: `nvidia-smi` line parser, long-running `nvidia-smi` stream, `/proc/meminfo` reader, `Sampler` thread
+  - _Requirements: 5.1–5.9_
+- [x] 6. `hardware.py`: fingerprint (CPU, RAM, swap, WSL, GPU)
+  - _Requirements: 2.1–2.3_
+- [x] 7. `gguf.py`: find binary, read `FROM` path, run `gguf-inspect`, predicted MiB per context
+  - _Requirements: 6.1–6.6_
+- [x] 8. `cliff_detector.py`: four rules, safe context, plain-language explanation
+  - _Requirements: 7.1–7.6_
+- [x] 9. `storage.py`: schema v1, migrations via `user_version`, run/step/sample queries
+  - _Requirements: 8.1–8.6_
+- [x] 10. `profiler.py`: run flow (unload, baseline, calibration, warm-up, repeats, resize-and-retry, ps, peaks, cliff, status)
+  - _Requirements: 3, 4, 5.7, 5.8, 6, 7, 8.5_
+- [x] 11. `cli.py`: `profile`, `inspect`, `doctor`, table and JSON output, exit codes
+  - _Requirements: 1.1–1.5, 9.1–9.4_
+- [x] 12. Tests: 57 offline tests in ~0.6 s, including the real HTTP transport and a full simulated ramp
+  - _Requirements: 10.3–10.5_
+- [x] 13. Sandbox check: real CLI against a simulated Ollama HTTP server, with the real `gguf-inspect`, sampler thread and SQLite
+- [x] 14. Learning notes: `docs/learn/milestone-2.md`
+- [ ] 15. Manual: install Ollama in WSL2 and run `llmlens doctor` and `llmlens profile` on the GTX 1650 (needs the real GPU)

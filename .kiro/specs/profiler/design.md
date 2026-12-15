@@ -21,8 +21,8 @@ Implements `requirements.md` in this folder. Requirement numbers are cited as `R
    v            v               v               v             v
 hardware.py  backend.py     prompts.py     telemetry.py   gguf.py
 fingerprint  Ollama HTTP    filler text,   sampler thread runs
-(psutil,     streaming      calibration,   (nvidia-smi    gguf-inspect
-nvidia-smi)  client         nonce          -lms + psutil)
+(/proc,      streaming      calibration,   (nvidia-smi    gguf-inspect
+nvidia-smi)  client         nonce          loop + /proc)
                               |
                               v
                  cliff_detector.py (pure)  ->  storage.py (SQLite)
@@ -35,7 +35,7 @@ nvidia-smi)  client         nonce          -lms + psutil)
 You installed Ollama on **Windows**, and llmlens will run in **WSL2 Ubuntu**. That causes two problems:
 
 1. **Networking.** By default WSL2 has its own network, so `127.0.0.1:11434` inside Ubuntu is not Windows' Ollama. (`ollama.exe` worked earlier because it is itself a Windows program.)
-2. **RAM and swap measurement.** `psutil` inside WSL2 measures the Ubuntu virtual machine, not Windows. When Windows Ollama spills layers into system RAM, that happens in Windows memory, which llmlens would not see. (GPU numbers are fine: `nvidia-smi` in WSL2 reports the whole GPU.)
+2. **RAM and swap measurement.** `/proc/meminfo` inside WSL2 measures the Ubuntu virtual machine, not Windows. When Windows Ollama spills layers into system RAM, that happens in Windows memory, which llmlens would not see. (GPU numbers are fine: `nvidia-smi` in WSL2 reports the whole GPU.)
 
 | Option | Networking | RAM/swap measured correctly | Cost |
 |---|---|---|---|
@@ -72,13 +72,12 @@ llmlens/
 ├── storage.py           # SQLite schema, migrations, queries
 └── stats.py             # median, safe division (shared helpers)
 tests/
-├── conftest.py          # fake Ollama transport, fake clock, temp DB
-├── test_backend.py
-├── test_prompts.py
+├── conftest.py          # fake Ollama transport, fake clock, fake GPU/memory
+├── test_backend.py      # incl. real http.client against a local test server
+├── test_prompts_stats.py
 ├── test_telemetry.py
 ├── test_cliff_detector.py
-├── test_storage.py
-├── test_gguf.py
+├── test_storage_gguf_hw.py
 └── test_profile_e2e.py
 ```
 
@@ -111,7 +110,7 @@ class ModelNotFound(BackendError): ...
 
 class OllamaClient:
     def __init__(self, host: str, timeout_s: float,
-                 transport: httpx.BaseTransport | None = None,
+                 transport: Transport | None = None,   # http.client by default
                  clock: Callable[[], float] = time.monotonic,
                  on_event: Callable[[str], None] | None = None): ...
     def version(self) -> str
@@ -120,10 +119,10 @@ class OllamaClient:
     def generate(self, model: str, prompt: str, options: dict) -> GenerateResult
 ```
 
-- `generate` uses `client.stream("POST", "/api/generate", json=...)` and `iter_lines()`. Each line is one JSON object (NDJSON).
+- `generate` reads the response line by line through `Transport.stream_lines`. Each line is one JSON object (NDJSON).
 - The first chunk with a non-empty `response` sets `first_token_t` and calls `on_event("decode")`, which lets the sampler label samples. Every non-empty chunk updates `last_token_t`.
 - A line with an `"error"` key, a line that isn't JSON, or a stream ending without `"done": true` raises `BackendError`.
-- `transport` is injected so tests use `httpx.MockTransport`. `clock` is injected so tests control timing.
+- `transport` is injected so tests use a scripted fake. `clock` is injected so tests control timing.
 
 **Why measure TTFT ourselves and also keep Ollama's durations.** Ollama's `prompt_eval_duration` counts only GPU/CPU work, so it gives clean prefill speed. TTFT is what a user feels: network + queueing + prefill. Keeping both shows where time goes.
 
@@ -177,14 +176,14 @@ class Sampler:
     def window(self, start: int, end: int) -> list[Sample]
 ```
 
-- One sampler thread wakes every interval (using `threading.Event.wait`, so `stop()` is instant), takes the latest GPU reading plus `psutil` RAM/swap, and appends a `Sample`.
+- One sampler thread wakes every interval (using `threading.Event.wait`, so `stop()` is instant), takes the latest GPU reading plus `/proc/meminfo` RAM/swap, and appends a `Sample`.
 - Shared state (`context`, `phase`, sample list) is protected by one `threading.Lock`.
 - `sink` receives batches for SQLite every ~1 s (R8.6). The SQLite connection stays on the main thread: the sampler only fills a queue, and the profiler drains it between requests and during waits.
 - `NvidiaSmiStream` is used as a context manager, so the subprocess is stopped even on Ctrl+C (R5.9).
 
 ### 4.4 `hardware.py`
 
-`fingerprint(run_cmd=subprocess.run, read_text=Path.read_text) -> dict`. Reads `/proc/cpuinfo` (`model name`), `/proc/version` (WSL check), `psutil` totals, `platform`, and `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits` (5 s timeout). Missing pieces become `null`.
+`fingerprint(run_cmd=subprocess.run, read_text=Path.read_text) -> dict`. Reads `/proc/cpuinfo` (`model name`), `/proc/version` (WSL check), `/proc/meminfo` totals, `platform`, and `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits` (5 s timeout). Missing pieces become `null`.
 
 ### 4.5 `gguf.py`
 
@@ -360,7 +359,7 @@ All tests are offline. Fakes live in `conftest.py`.
 
 | Test file | What it checks |
 |---|---|
-| `test_backend.py` | NDJSON stream via `MockTransport`: TTFT from fake clock, empty `response` chunks ignored, `error` line, invalid JSON line, stream without `done`, 404 → `ModelNotFound`, `/api/ps` parsing incl. missing `context_length` |
+| `test_backend.py` | NDJSON stream via a fake transport, plus the real `http.client` transport against a local server: TTFT from fake clock, empty `response` chunks ignored, `error` line, invalid JSON line, stream without `done`, 404 → `ModelNotFound`, `/api/ps` parsing incl. missing `context_length` |
 | `test_prompts.py` | filler is deterministic per seed, length within ±1 word of target, nonce differs per repeat, `target_tokens` math, `within` boundaries |
 | `test_telemetry.py` | `parse_gpu_line` normal / `[N/A]` / garbage / wrong field count; `Sampler` with fake GPU + memory sources and a fake clock: sample count, phase labels, window peaks; stop is idempotent |
 | `test_cliff_detector.py` | each rule alone; several rules on one step; no cliff → `safe_context` = max; baseline without decode → `speed_drop` skipped with note; failed steps ignored; all failed → both `null` |
@@ -383,12 +382,16 @@ Speed: no sleeping. Fake clocks advance time, and the sampler test drives ticks 
 | JSON columns for nested data | Fully normalised tables | Never queried by field; easier to evolve |
 | Separate `profiler.py` | Logic in `cli.py` | The whole run can be tested end-to-end without argparse |
 
-## 8. Learning checkpoints (if you want to write parts yourself)
+## 8. Changes made during implementation
 
-These are small, self-contained and well tested, so they are good to write by hand, with Kiro giving hints and reviewing:
+| Planned | Built | Why |
+|---|---|---|
+| `httpx` for HTTP | `http.client` behind a small `Transport` interface | No runtime dependency to install; the real transport is still tested against a local HTTP server |
+| `psutil` for RAM/swap | `/proc/meminfo` | Same numbers on Linux/WSL2 (the only target), no dependency |
+| One-point calibration | Two prompt sizes | Separates the chat template's fixed tokens from characters per token, so short prompts are sized accurately |
+| Baseline sample before first request | Unload the model first (`keep_alive: 0`), wait 1 s, then sample | A model left loaded by an earlier chat would otherwise count as "baseline" |
+| — | `sampler.tick()` at the start and end of every request | Every repeat has samples even when a request is shorter than the interval |
 
-1. `cliff_detector.detect` (~40 lines): the core logic of the milestone.
-2. `telemetry.parse_gpu_line` (~15 lines): string parsing and `[N/A]` handling.
-3. The speed math in `stats.py` / `profiler.py` (`tokens / (duration_ns / 1e9)` with safe zero handling).
+## 9. Learning notes
 
-If you choose this, Kiro writes the tests first, and you write the function until they pass.
+The author writes no code in this milestone. Concepts are explained in `docs/learn/milestone-2.md`.

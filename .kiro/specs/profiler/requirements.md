@@ -61,7 +61,7 @@ When the model's GGUF file is available, the profiler also runs `gguf-inspect` (
 
 1. For a step with context length `C`, the tool SHALL target a prompt of `C - num_predict - 64` tokens. The 64-token margin covers the chat template.
 2. Filler text SHALL be built deterministically from a fixed built-in word list and a seed, so two runs with the same settings send identical filler.
-3. Because Ollama has no tokenizer endpoint, the tool SHALL calibrate once per run: send a short request (about 1,000 characters of filler), read `prompt_eval_count`, and compute characters per token. Prompts are then sized from that ratio.
+3. Because Ollama has no tokenizer endpoint, the tool SHALL calibrate once per run: send two prompts of different lengths (about 600 and 3,000 characters of filler), read `prompt_eval_count` for each, and solve `tokens = template_tokens + chars / chars_per_token`. Prompts are then sized from that. If calibration fails, it SHALL assume 4 characters per token and warn.
 4. WHEN the measured `prompt_eval_count` differs from the target by more than 10% THEN the tool SHALL resize the prompt once using the measured ratio and retry. If it still differs by more than 10%, it SHALL keep the result and store a warning.
 5. Each prompt SHALL start with a unique nonce (run id, step, repeat) so Ollama's prompt cache cannot reuse earlier work. WHEN `prompt_eval_cached_count` is above 0 THEN the tool SHALL store a warning for that repeat.
 6. The prompt SHALL end with an instruction to keep writing, so the model is likely to generate the full `num_predict` tokens. WHEN `eval_count` is below 32 THEN the decode speed for that repeat SHALL be flagged as low-confidence.
@@ -100,8 +100,8 @@ When the model's GGUF file is available, the profiler also runs `gguf-inspect` (
 3. GPU values SHALL come from one long-running `nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu,temperature.gpu --format=csv,noheader,nounits -lms <interval>` process, not one process per sample. (Starting `nvidia-smi` costs tens of milliseconds, which is too slow at 250 ms on WSL2.)
 4. Values reported as `[N/A]`, empty, or unparseable SHALL be stored as `null`.
 5. WHEN `nvidia-smi` is unavailable or exits during the run THEN GPU fields SHALL be `null` and RAM/swap sampling SHALL continue.
-6. RAM and swap SHALL come from `psutil` (`virtual_memory().total - available`, `swap_memory().used`).
-7. The tool SHALL record a baseline sample before the first request: VRAM, RAM and swap in use before the model is loaded.
+6. RAM and swap SHALL come from `/proc/meminfo` (RAM used = `MemTotal - MemAvailable`, swap used = `SwapTotal - SwapFree`; the same definitions `psutil` and `free` use).
+7. The tool SHALL ask Ollama to unload the model (`keep_alive: 0`), wait one second, and record a baseline sample before the first request: VRAM, RAM and swap in use before the model is loaded.
 8. Per measured repeat, the tool SHALL compute peak VRAM, peak RAM, peak swap, peak GPU temperature and mean GPU utilisation over the samples taken during that repeat.
 9. The sampler SHALL stop and join cleanly on success, on error, and on Ctrl+C, leaving no `nvidia-smi` process running.
 
@@ -165,11 +165,11 @@ When the model's GGUF file is available, the profiler also runs `gguf-inspect` (
 
 **Acceptance criteria**
 
-1. The project SHALL use `pyproject.toml` with runtime dependencies `httpx` and `psutil` only, and dev dependency `pytest`. The CLI uses `argparse` (standard library).
+1. The project SHALL use `pyproject.toml` with no runtime dependencies (HTTP via `http.client`, memory via `/proc/meminfo`, CLI via `argparse`) and dev dependency `pytest`.
 2. `pip install -e ".[dev]"` SHALL install a `llmlens` command.
 3. `pytest` SHALL run fully offline in under 3 seconds, with no Ollama, no GPU, and no `nvidia-smi`.
-4. Tests SHALL cover: stream parsing (normal, error object, malformed line, empty response chunks), speed math including zero/missing durations, prompt sizing and calibration, `nvidia-smi` line parsing including `[N/A]`, the sampler with a fake GPU source, the cliff detector for each rule and the "no cliff" and "all failed" cases, SQLite schema creation, migration refusal for newer versions, and a full `profile` run against a fake Ollama (`httpx.MockTransport`) with a fake sampler.
-5. Each module SHALL take its external dependencies (HTTP transport, subprocess runner, clock, psutil functions) as parameters with real defaults, so tests can replace them.
+4. Tests SHALL cover: stream parsing (normal, error object, malformed line, empty response chunks), speed math including zero/missing durations, prompt sizing and calibration, `nvidia-smi` line parsing including `[N/A]`, the sampler with a fake GPU source, the cliff detector for each rule and the "no cliff" and "all failed" cases, SQLite schema creation, migration refusal for newer versions, the real HTTP transport against a local test server, and a full `profile` run against a scripted fake Ollama with a fake GPU.
+5. Each module SHALL take its external dependencies (HTTP transport, subprocess runner, clock, memory reader) as parameters with real defaults, so tests can replace them.
 
 ## Out of scope (Milestone 2)
 
