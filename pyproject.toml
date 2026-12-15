@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmlens"
+version = "0.1.0"
+description = "Local LLM reality profiler: hardware cliffs and quantization damage on your own machine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+# No runtime dependencies: HTTP uses http.client, memory comes from /proc/meminfo.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+llmlens = "llmlens.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["llmlens*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
