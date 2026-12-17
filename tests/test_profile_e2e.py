@@ -195,3 +195,54 @@ def test_cli_usage_errors_exit_1(args, tmp_path, capsys):
         rc = cli.main(args + ["--db", str(tmp_path / "r.db")] if args[0] == "profile" else args)
         raise SystemExit(rc)
     assert e.value.code == 1
+
+
+# ---------------------------------------------------------------- real-run fixes
+
+def _with_cache(fake, cached):
+    orig = fake.generate
+
+    def generate(body):
+        g = orig(body)
+        g.final["prompt_eval_cached_count"] = cached
+        return g
+    fake.t.generate_handler = generate
+
+
+def test_template_sized_cache_hit_is_not_a_warning_and_prefill_uses_uncached():
+    fake = FakeOllama(template_tokens=20)
+    _with_cache(fake, 20)                       # just the chat template, like Qwen's system prompt
+    conn = storage.open_db(":memory:")
+    summary = make_profiler(fake, conn).run("fake", ProfileSettings(contexts=[2048], repeats=1,
+                                                                     num_predict=32))
+    st = summary.steps[0]
+    assert not any("cache" in w for w in st.warnings)
+    row = st.repeats[0]
+    # fake prefill time = prompt_tokens / 2000 s, so uncached speed is below 2000 tok/s
+    assert row["prompt_tps"] == pytest.approx((row["prompt_tokens"] - 20) / (row["prompt_tokens"] / 2000))
+
+
+def test_large_cache_hit_warns():
+    fake = FakeOllama()
+    _with_cache(fake, 500)
+    conn = storage.open_db(":memory:")
+    summary = make_profiler(fake, conn).run("fake", ProfileSettings(contexts=[2048], repeats=1,
+                                                                     num_predict=32))
+    assert any("500 prompt tokens came from" in w for w in summary.steps[0].warnings)
+
+
+def test_unreadable_gguf_gives_permission_hint():
+    fake = FakeOllama()
+    conn = storage.open_db(":memory:")
+    p = make_profiler(fake, conn, check_file=lambda path: "permission")
+    summary = p.run("fake", ProfileSettings(contexts=[512], repeats=1, num_predict=32))
+    assert any("no permission" in w and "chmod" in w for w in summary.warnings)
+
+
+def test_check_file(tmp_path):
+    from llmlens.profiler import check_file
+    f = tmp_path / "blob"
+    f.write_bytes(b"GGUF")
+    assert check_file(f) == "ok"
+    assert check_file(tmp_path / "nope") == "missing"
+    assert check_file(tmp_path) == "missing"     # a directory is not a GGUF file

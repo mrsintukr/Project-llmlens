@@ -146,6 +146,23 @@ class Calibration:
         return max(1, int((tokens - self.overhead_tokens) * self.chars_per_token))
 
 
+def check_file(path: Path) -> str:
+    """'ok', 'permission' or 'missing'.
+
+    Ollama's Linux installer runs as its own `ollama` user and keeps models
+    in /usr/share/ollama, which other users may not be allowed to read.
+    Path.is_file() returns False in that case too, so open the file to tell
+    "no permission" apart from "not there".
+    """
+    try:
+        with open(path, "rb"):
+            return "ok"
+    except PermissionError:
+        return "permission"
+    except OSError:
+        return "missing"
+
+
 def log_stderr(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
@@ -192,7 +209,7 @@ class Profiler:
                  clock: Callable[[], float] = time.monotonic,
                  find_gguf_binary: Callable[[], Path | None] = gguf.find_binary,
                  run_gguf: Callable[..., dict] = gguf.inspect,
-                 file_exists: Callable[[Path], bool] = lambda p: p.is_file(),
+                 check_file: Callable[[Path], str] = check_file,
                  which: Callable[[str], str | None] = shutil.which,
                  start_sampler_thread: bool = True,
                  sleep: Callable[[float], None] = time.sleep,
@@ -206,7 +223,7 @@ class Profiler:
         self.clock = clock
         self.find_gguf_binary = find_gguf_binary
         self.run_gguf = run_gguf
-        self.file_exists = file_exists
+        self.check_file = check_file
         self.which = which
         self.start_sampler_thread = start_sampler_thread
         self.sleep = sleep
@@ -225,7 +242,13 @@ class Profiler:
                 warnings.append("could not find the model's GGUF path in Ollama's modelfile;"
                                 " pass --gguf PATH for memory predictions")
                 return None
-            if not self.file_exists(path):
+            state = self.check_file(path)
+            if state == "permission":
+                warnings.append(f"no permission to read the GGUF file {path} (Ollama's own"
+                                " folder); run: sudo chmod -R a+rX /usr/share/ollama &&"
+                                " sudo chmod a+x /usr/share/ollama/.ollama")
+                return None
+            if state != "ok":
                 warnings.append(f"GGUF file {path} is not visible from here (is Ollama running"
                                 " in another OS?); pass --gguf PATH for memory predictions")
                 return None
@@ -296,7 +319,9 @@ class Profiler:
             "context_length": context, "repeat": rep, "status": "ok",
             "prompt_tokens": r.prompt_eval_count, "cached_tokens": r.prompt_eval_cached_count,
             "eval_tokens": r.eval_count, "ttft_ms": r.ttft_ms,
-            "prompt_tps": rate(r.prompt_eval_count, r.prompt_eval_duration_ns),
+            # prompt_eval_duration covers only tokens not taken from Ollama's cache.
+            "prompt_tps": rate((r.prompt_eval_count or 0) - r.prompt_eval_cached_count or None,
+                               r.prompt_eval_duration_ns),
             "decode_tps": rate(r.eval_count, r.eval_duration_ns),
             "wall_decode_tps": wall_decode_tps(r),
             "load_ms": ns_to_ms(r.load_duration_ns), "total_ms": ns_to_ms(r.total_duration_ns),
@@ -330,7 +355,10 @@ class Profiler:
                     row, r, _ = self._measure(model, sampler, run_id, context, rep, body, s)
                 if not prompts.within(r.prompt_eval_count, target):
                     row["warnings"].append(f"prompt was {r.prompt_eval_count} tokens, target {target}")
-                if r.prompt_eval_cached_count > 0:
+                # The chat template (e.g. Qwen's fixed system prompt) comes before
+                # our nonce, so Ollama always reuses those few tokens. Only warn
+                # when more than the template was cached.
+                if r.prompt_eval_cached_count > cal.overhead_tokens + 8:
                     row["warnings"].append(f"{r.prompt_eval_cached_count} prompt tokens came from"
                                            " Ollama's cache; prefill speed may be too high")
                 if row["low_confidence"]:

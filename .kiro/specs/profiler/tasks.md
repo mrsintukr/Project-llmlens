@@ -26,4 +26,7 @@
   - _Requirements: 10.3–10.5_
 - [x] 13. Sandbox check: real CLI against a simulated Ollama HTTP server, with the real `gguf-inspect`, sampler thread and SQLite
 - [x] 14. Learning notes: `docs/learn/milestone-2.md`
-- [ ] 15. Manual: install Ollama in WSL2 and run `llmlens doctor` and `llmlens profile` on the GTX 1650 (needs the real GPU)
+- [x] 15. Manual: first real run on the GTX 1650 (WSL2, Ollama 0.40.23, `qwen2.5:3b-instruct-q4_K_M`, contexts 512/2048/4096)
+  - `doctor` all OK. No cliff up to 4096: decode 55.4 -> 49.3 tok/s (89%), all of the model in VRAM, VRAM peak 2099 -> 2231 MiB.
+  - Measured VRAM growth matched the gguf-inspect KV prediction: +58 MiB for 512 -> 2048 (predicted +54), +74 MiB for 2048 -> 4096 (predicted +72).
+  - Fixed after this run: unreadable GGUF in Ollama's own folder now gives a chmod hint; the always-cached chat-template tokens no longer trigger a warning; prefill speed counts only uncached tokens.
